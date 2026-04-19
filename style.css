@@ -1,0 +1,181 @@
+let tg = window.Telegram.WebApp;
+tg.expand();
+tg.enableClosingConfirmation();
+
+let user = tg.initDataUnsafe?.user || { id: null, first_name: "Игрок" };
+
+let balance = 0;
+let totalTaps = 0;
+let todayTaps = 0;
+let multiplier = 1;
+let autoTapActive = false;
+let autoTapInterval = null;
+
+const balanceEl = document.getElementById('balance');
+const totalTapsEl = document.getElementById('total-taps');
+const todayTapsEl = document.getElementById('today-taps');
+const userNameEl = document.getElementById('user-name');
+const userAvatarEl = document.getElementById('user-avatar');
+
+function loadData() {
+    const savedBalance = localStorage.getItem('balance');
+    const savedTotalTaps = localStorage.getItem('totalTaps');
+    const savedTodayTaps = localStorage.getItem('todayTaps');
+    const savedMultiplier = localStorage.getItem('multiplier');
+    const savedDate = localStorage.getItem('date');
+    
+    const today = new Date().toDateString();
+    
+    if (savedDate !== today) {
+        todayTaps = 0;
+        localStorage.setItem('todayTaps', '0');
+        localStorage.setItem('date', today);
+    } else if (savedTodayTaps) {
+        todayTaps = parseInt(savedTodayTaps);
+    }
+    
+    if (savedBalance) balance = parseInt(savedBalance);
+    if (savedTotalTaps) totalTaps = parseInt(savedTotalTaps);
+    if (savedMultiplier) multiplier = parseInt(savedMultiplier);
+    
+    updateUI();
+}
+
+function saveData() {
+    localStorage.setItem('balance', balance.toString());
+    localStorage.setItem('totalTaps', totalTaps.toString());
+    localStorage.setItem('todayTaps', todayTaps.toString());
+    localStorage.setItem('multiplier', multiplier.toString());
+    localStorage.setItem('date', new Date().toDateString());
+}
+
+function updateUI() {
+    balanceEl.textContent = balance;
+    totalTapsEl.textContent = totalTaps;
+    todayTapsEl.textContent = todayTaps;
+}
+
+async function syncToBot() {
+    if (todayTaps === 0) return;
+    
+    try {
+        const response = await fetch('/webapp-data', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                user_id: user.id,
+                taps: todayTaps
+            })
+        });
+        if (response.ok) {
+            console.log('Synced:', todayTaps, 'taps');
+        }
+    } catch(e) {
+        console.error('Sync error:', e);
+    }
+}
+
+function createTapEffect(x, y) {
+    const effect = document.createElement('div');
+    effect.className = 'tap-effect';
+    effect.textContent = `+${multiplier}`;
+    effect.style.left = (x - 20) + 'px';
+    effect.style.top = (y - 20) + 'px';
+    document.body.appendChild(effect);
+    setTimeout(() => effect.remove(), 400);
+}
+
+function handleTap(event) {
+    let x, y;
+    if (event.touches) {
+        x = event.touches[0].clientX;
+        y = event.touches[0].clientY;
+        event.preventDefault();
+    } else {
+        x = event.clientX;
+        y = event.clientY;
+    }
+    
+    balance += multiplier;
+    totalTaps += 1;
+    todayTaps += 1;
+    
+    createTapEffect(x, y);
+    updateUI();
+    saveData();
+    
+    if (tg.HapticFeedback) {
+        tg.HapticFeedback.impactOccurred('light');
+    }
+    
+    const coin = document.getElementById('coin');
+    coin.style.transform = 'scale(0.9)';
+    setTimeout(() => { coin.style.transform = ''; }, 100);
+}
+
+async function buyBooster(name, price, effect) {
+    if (balance < price) {
+        tg.showAlert(`❌ Не хватает ${price - balance} моменток!`);
+        return false;
+    }
+    
+    balance -= price;
+    await effect();
+    updateUI();
+    saveData();
+    tg.showAlert(`✅ ${name} куплен!`);
+    return true;
+}
+
+function startAutoTap() {
+    if (autoTapActive) return;
+    autoTapActive = true;
+    
+    autoTapInterval = setInterval(() => {
+        if (!autoTapActive) return;
+        balance += multiplier;
+        totalTaps += 1;
+        todayTaps += 1;
+        updateUI();
+        saveData();
+        
+        if (tg.HapticFeedback) {
+            tg.HapticFeedback.impactOccurred('light');
+        }
+    }, 1000);
+}
+
+function init() {
+    userNameEl.textContent = user.first_name;
+    
+    if (user.photo_url) {
+        userAvatarEl.src = user.photo_url;
+    }
+    
+    loadData();
+    
+    const tapArea = document.getElementById('tap-area');
+    tapArea.addEventListener('click', handleTap);
+    tapArea.addEventListener('touchstart', handleTap);
+    
+    document.getElementById('booster-multiplier').onclick = () => {
+        buyBooster('x2 Множитель', 100, async () => {
+            multiplier = 2;
+        });
+    };
+    
+    document.getElementById('booster-auto').onclick = () => {
+        buyBooster('Авто-тап', 500, async () => {
+            startAutoTap();
+        });
+    };
+    
+    tg.MainButton.setText('Закрыть');
+    tg.MainButton.onClick(() => tg.close());
+    tg.MainButton.show();
+    
+    setInterval(syncToBot, 30000);
+    window.addEventListener('beforeunload', () => syncToBot());
+}
+
+init();
